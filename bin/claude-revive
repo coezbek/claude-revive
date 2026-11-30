@@ -22,9 +22,13 @@ Usage:
   claude-revive reap <id>       # end an orphaned session so it can be restored
   claude-revive add <id> <cwd> [pid]  # register a session by hand
   claude-revive open [--cwd DIR] [PROMPT]  # new Claude terminal in this VS Code window
+  claude-revive fork [ID]       # new terminal with a fork of session ID (default: this one)
 
-`open` only works in a VS Code terminal: it adds the new tab to the window that
-owns the terminal, without showing it or taking focus.
+`open` and `fork` only work in a VS Code terminal: they add the new tab to the
+window that owns the terminal, without showing it or taking focus.
+A fork starts with the whole conversation but gets its own session ID and the
+name "<original title> - <hh:mm> fork". Without an ID, `fork` takes the Claude
+session it runs in, e.g. `!claude-revive fork`.
 """
 import json
 import os
@@ -299,6 +303,24 @@ def open_terminal(args):
     request_terminal({"cwd": cwd, "prompt": " ".join(args) or None})
 
 
+def fork(sid=None):
+    """Open a fork of session `sid`, or of the Claude session this runs in.
+
+    `sid` may be a unique prefix. The fork opens in the session's own folder,
+    because `claude --resume` only finds sessions of the current folder.
+    """
+    if sid:
+        found = [e for e in entries() if e["session_id"].startswith(sid)]
+    else:
+        pid = claude_pid()
+        found = [e for e in entries() if pid and e.get("pid") == pid and e.get("boot_id") == boot_id()]
+    if len(found) != 1:
+        sys.exit(f"{len(found)} registered sessions match {sid or 'this terminal'}: see `claude-revive list`")
+    e = found[0]
+    name = f"{title_of(e)} - {time.strftime('%H:%M')} fork"
+    request_terminal({"cwd": e["cwd"], "fork": e["session_id"], "name": name})
+
+
 if __name__ == "__main__":
     cmd, args = (sys.argv[1] if len(sys.argv) > 1 else "list"), sys.argv[2:]
     if cmd == "hook":
@@ -315,6 +337,8 @@ if __name__ == "__main__":
         add(*args)
     elif cmd == "open":
         open_terminal(args)
+    elif cmd == "fork" and len(args) <= 1:
+        fork(*args)
     else:
         print(__doc__)
         sys.exit(2)

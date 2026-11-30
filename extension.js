@@ -170,15 +170,16 @@ async function offer() {
 const quote = s => `'${s.replace(/'/g, `'\\''`)}'`;
 
 // Opens login bash and starts claude in it; bash stays when claude exits.
-// A prompt becomes the first message.
+// A prompt becomes the first message; a fork resumes a named copy of a session.
 // Without focus the tab is added but not shown.
-function newTerminal(cwd, prompt, focus = true) {
+function newTerminal(cwd, prompt, focus = true, fork = null) {
   const term = vscode.window.createTerminal({ cwd, shellPath: 'bash', shellArgs: ['-l'], iconPath: CLAUDE_ICON });
   if (focus) term.show();
-  term.sendText(prompt ? `claude ${quote(prompt)}` : 'claude');
+  if (fork) term.sendText(`claude --resume ${fork.id} --fork-session --name ${quote(fork.name)}`);
+  else term.sendText(prompt ? `claude ${quote(prompt)}` : 'claude');
 }
 
-// `claude-revive open` drops {cwd, prompt, pids} files here, pids being its
+// `claude-revive open` and `fork` drop {cwd, prompt | fork + name, pids} files here, pids being its
 // process ancestors. The window owning one of those shells takes the file; the
 // rename is atomic, so only one window can win.
 const INBOX = path.join(DATA, 'claude-revive', 'inbox');
@@ -200,7 +201,9 @@ async function takeInbox() {
       continue;
     }
     fs.rmSync(file + '.taken', { force: true });
-    newTerminal(req.cwd && fs.existsSync(req.cwd) ? req.cwd : undefined, req.prompt, false);
+    const fork = /^[0-9a-f-]{36}$/.test(req.fork || '') // typed into a shell
+      ? { id: req.fork, name: String(req.name || 'fork') } : null;
+    newTerminal(req.cwd && fs.existsSync(req.cwd) ? req.cwd : undefined, req.prompt, false, fork);
   }
 }
 
