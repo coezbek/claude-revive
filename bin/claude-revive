@@ -21,6 +21,10 @@ Usage:
   claude-revive orphans         # print sessions still running without a terminal, as JSON
   claude-revive reap <id>       # end an orphaned session so it can be restored
   claude-revive add <id> <cwd> [pid]  # register a session by hand
+  claude-revive open [--cwd DIR] [PROMPT]  # new Claude terminal in this VS Code window
+
+`open` only works in a VS Code terminal: it adds the new tab to the window that
+owns the terminal, without showing it or taking focus.
 """
 import json
 import os
@@ -32,6 +36,8 @@ from pathlib import Path
 
 REGISTRY = Path.home() / ".claude" / "open-sessions"
 DELIBERATE_EXITS = {"prompt_input_exit", "logout", "clear"}
+DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+INBOX = DATA / "claude-revive" / "inbox"  # made by the extension, shared by all windows
 
 
 def boot_id():
@@ -256,6 +262,43 @@ def add(sid, cwd, pid=None):
     }, indent=2))
 
 
+def ancestors():
+    pid, out = os.getpid(), []
+    while pid > 1:
+        out.append(pid)
+        try:
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+    return out
+
+
+def request_terminal(req):
+    """Ask the VS Code window of this terminal to add a Claude terminal, without focus.
+
+    Waits until a window takes the request, so success means a tab opened.
+    """
+    if not INBOX.is_dir():
+        sys.exit(f"{INBOX} missing: install the Claude Revive extension and reload VS Code")
+    tmp = INBOX / f"{time.time_ns()}-{os.getpid()}.tmp"
+    tmp.write_text(json.dumps({**req, "pids": ancestors()}))
+    req = tmp.with_suffix(".json")
+    tmp.rename(req)  # the extension only reads finished files
+    for _ in range(50):
+        time.sleep(0.1)
+        if not req.exists():
+            return
+    req.unlink(missing_ok=True)
+    sys.exit("no VS Code window took the request: run this in a VS Code terminal with Claude Revive active")
+
+
+def open_terminal(args):
+    cwd = os.getcwd()
+    if args[:1] == ["--cwd"] and len(args) >= 2:
+        cwd, args = os.path.abspath(args[1]), args[2:]
+    request_terminal({"cwd": cwd, "prompt": " ".join(args) or None})
+
+
 if __name__ == "__main__":
     cmd, args = (sys.argv[1] if len(sys.argv) > 1 else "list"), sys.argv[2:]
     if cmd == "hook":
@@ -270,6 +313,8 @@ if __name__ == "__main__":
         reap(args[0])
     elif cmd == "add" and len(args) in (2, 3):
         add(*args)
+    elif cmd == "open":
+        open_terminal(args)
     else:
         print(__doc__)
         sys.exit(2)

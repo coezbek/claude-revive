@@ -167,16 +167,52 @@ async function offer() {
   if (choice === 'Restore') await restore();
 }
 
+const quote = s => `'${s.replace(/'/g, `'\\''`)}'`;
+
 // Opens login bash and starts claude in it; bash stays when claude exits.
-function newTerminal() {
-  const term = vscode.window.createTerminal({ shellPath: 'bash', shellArgs: ['-l'], iconPath: CLAUDE_ICON });
-  term.show();
-  term.sendText('claude');
+// A prompt becomes the first message.
+// Without focus the tab is added but not shown.
+function newTerminal(cwd, prompt, focus = true) {
+  const term = vscode.window.createTerminal({ cwd, shellPath: 'bash', shellArgs: ['-l'], iconPath: CLAUDE_ICON });
+  if (focus) term.show();
+  term.sendText(prompt ? `claude ${quote(prompt)}` : 'claude');
+}
+
+// `claude-revive open` drops {cwd, prompt, pids} files here, pids being its
+// process ancestors. The window owning one of those shells takes the file; the
+// rename is atomic, so only one window can win.
+const INBOX = path.join(DATA, 'claude-revive', 'inbox');
+
+async function takeInbox() {
+  const mine = new Set(await Promise.all(vscode.window.terminals.map(t => t.processId)));
+  for (const f of fs.readdirSync(INBOX).filter(f => f.endsWith('.json'))) {
+    const file = path.join(INBOX, f);
+    let req;
+    try {
+      req = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (e) {
+      continue; // gone already, or `open` cleans it up
+    }
+    if (!(req.pids || []).some(pid => mine.has(pid))) continue;
+    try {
+      fs.renameSync(file, file + '.taken');
+    } catch (e) {
+      continue;
+    }
+    fs.rmSync(file + '.taken', { force: true });
+    newTerminal(req.cwd && fs.existsSync(req.cwd) ? req.cwd : undefined, req.prompt, false);
+  }
+}
+
+function watchInbox(context) {
+  fs.mkdirSync(INBOX, { recursive: true, mode: 0o700 });
+  const watcher = fs.watch(INBOX, () => takeInbox().catch(() => {}));
+  context.subscriptions.push({ dispose: () => watcher.close() });
 }
 
 function activate(context) {
   context.subscriptions.push(
-    vscode.commands.registerCommand('claudeRevive.newTerminal', newTerminal));
+    vscode.commands.registerCommand('claudeRevive.newTerminal', () => newTerminal()));
   // The helper reads /proc. On macOS or native Windows it cannot work.
   if (process.platform !== 'linux') {
     const explain = () => vscode.window.showWarningMessage(
@@ -187,6 +223,7 @@ function activate(context) {
     return;
   }
   installCli(context);
+  watchInbox(context);
   context.subscriptions.push(
     vscode.commands.registerCommand('claudeRevive.restore', () =>
       restore().catch(e => vscode.window.showErrorMessage(`claude-revive failed: ${e.message}`))),
