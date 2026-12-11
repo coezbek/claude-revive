@@ -10,8 +10,8 @@ sessions whose terminal closed while claude kept running, stopped and unreachabl
 
 Traps:
 - Sessions started before the hooks existed are not tracked. Use `add`.
-- Closing a terminal tab while Claude runs counts as killed, so it comes back.
-  Exit with /exit or Ctrl+D to unregister.
+- Closing a terminal tab yourself unregisters its session (the extension calls
+  `forget`). A tab killed by a VS Code restart or update comes back.
 
 Usage:
   claude-revive hook            # called by SessionStart/SessionEnd hooks (JSON on stdin)
@@ -20,6 +20,7 @@ Usage:
   claude-revive claim --dry-run # print killed sessions only
   claude-revive orphans         # print sessions still running without a terminal, as JSON
   claude-revive reap <id>       # end an orphaned session so it can be restored
+  claude-revive forget <pid>    # unregister the sessions of a closed terminal (shell pid)
   claude-revive add <id> <cwd> [pid]  # register a session by hand
   claude-revive open [--cwd DIR] [PROMPT]  # new Claude terminal in this VS Code window
   claude-revive fork [ID]       # new terminal with a fork of session ID (default: this one)
@@ -178,6 +179,7 @@ def hook():
             order = json.loads(f.read_text()).get("order")
         except (OSError, ValueError):
             order = None
+        shell = pid and shell_order(pid)  # [start epoch, pid]: one terminal, even if pids repeat
         f.write_text(json.dumps({
             "session_id": sid,
             "cwd": event.get("cwd") or os.getcwd(),
@@ -185,9 +187,16 @@ def hook():
             "pid": pid,
             "boot_id": boot_id(),
             "started": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "order": order or (pid and shell_order(pid)),
+            "shell": shell,
+            "order": order or shell,
         }, indent=2))
 
+
+def forget(shell):
+    """Unregister the sessions of a terminal the user closed, so they stay closed."""
+    for e in entries():
+        if (e.get("shell") or [0, 0])[1] == shell and e.get("boot_id") == boot_id():
+            (REGISTRY / f"{e['session_id']}.json").unlink(missing_ok=True)
 
 
 CLAIM_TTL = 120  # seconds a claimed session is hidden from other windows
@@ -428,6 +437,8 @@ if __name__ == "__main__":
         list_()
     elif cmd == "claim":
         claim(dry_run="--dry-run" in args)
+    elif cmd == "forget" and len(args) == 1:
+        forget(int(args[0]))
     elif cmd == "orphans":
         orphans()
     elif cmd == "reap" and len(args) == 1:

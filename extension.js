@@ -214,6 +214,22 @@ function watchInbox(context) {
   context.subscriptions.push({ dispose: () => watcher.close() });
 }
 
+// A tab the user closes stays closed: its sessions are unregistered. Tabs
+// killed by a VS Code restart or update close with another reason and come
+// back. The shell pid is noted on open, as a closed terminal may not tell it.
+function watchClosedTerminals(context) {
+  const shells = new Map();
+  const note = t => t.processId.then(pid => pid && shells.set(t, pid), () => {});
+  vscode.window.terminals.forEach(note);
+  context.subscriptions.push(
+    vscode.window.onDidOpenTerminal(note),
+    vscode.window.onDidCloseTerminal(t => {
+      const pid = shells.get(t);
+      shells.delete(t);
+      if (pid && t.exitStatus?.reason === vscode.TerminalExitReason.User) run(['forget', String(pid)]).catch(() => {});
+    }));
+}
+
 function activate(context) {
   context.subscriptions.push(
     vscode.commands.registerCommand('claudeRevive.newTerminal', () => newTerminal()));
@@ -228,6 +244,7 @@ function activate(context) {
   }
   installCli(context);
   watchInbox(context);
+  watchClosedTerminals(context);
   context.subscriptions.push(
     vscode.commands.registerCommand('claudeRevive.restore', () =>
       restore().catch(e => vscode.window.showErrorMessage(`claude-revive failed: ${e.message}`))),

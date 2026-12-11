@@ -7,6 +7,8 @@
   cron jobs, which a restart deletes, with "Continue after interruption and
   re-arm loop". A turn stopped with Esc or a question waiting for you stays
   as it was.
+- Closing a Claude tab yourself unregisters its session, so it no longer comes
+  back on the next restore. Tabs closed by a VS Code restart or update still do.
 
 ## 0.1.1
 

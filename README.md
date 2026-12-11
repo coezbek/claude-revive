@@ -63,13 +63,13 @@ From now on, VS Code offers to restore sessions after a restart.
 A session is restorable when it is registered and its `claude` process is gone.
 
 - **Registered:** the SessionStart hook registers every session when it starts.
-- **Unregistered:** only a deliberate end removes a session: `/exit`, Ctrl+D,
-  `/clear` or logout.
+- **Unregistered:** a deliberate end removes a session: `/exit`, Ctrl+D,
+  `/clear`, logout, or closing its tab yourself.
 - **Not restorable:** a session that ended before its first prompt. Claude has
   no conversation to resume yet, so Claude Revive drops it.
 
-So closing a tab while Claude runs leaves the session restorable. That is on
-purpose: a VS Code update closes tabs the same way.
+VS Code tells a tab you closed apart from one a restart or update closed, so
+only the second kind comes back.
 
 ## Picking up where it stopped
 
