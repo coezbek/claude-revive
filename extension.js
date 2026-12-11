@@ -140,7 +140,8 @@ async function restore() {
     // No `name`: a fixed name blocks the titles Claude sets (✳ working, moon done).
     // Plain login bash: a default profile that starts claude would eat the typed command.
     const term = vscode.window.createTerminal({ cwd: s.cwd, shellPath: 'bash', shellArgs: ['-l'], iconPath: CLAUDE_ICON });
-    term.sendText(`claude --resume ${s.id}`);
+    // The helper gives a prompt when the session was mid-turn or ran a loop or cron job.
+    term.sendText(`claude --resume ${s.id}${s.prompt ? ' ' + quote(s.prompt) : ''}`);
   }
   if (sessions.length) {
     vscode.window.showInformationMessage(`Restored ${sessions.length} Claude session(s).`);

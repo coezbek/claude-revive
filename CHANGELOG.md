@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Restore picks up where a session stopped. A session killed in the middle of
+  a turn resumes with "Continue after interruption"; one with a `/loop` or
+  cron jobs, which a restart deletes, with "Continue after interruption and
+  re-arm loop". A turn stopped with Esc or a question waiting for you stays
+  as it was.
+
 ## 0.1.1
 
 - Hooks that call claude-revive at an old path, such as a removed

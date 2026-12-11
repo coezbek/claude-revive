@@ -30,8 +30,10 @@ A fork starts with the whole conversation but gets its own session ID and the
 name "<original title> - <hh:mm> fork". Without an ID, `fork` takes the Claude
 session it runs in, e.g. `!claude-revive fork`.
 """
+import calendar
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -187,7 +189,103 @@ def hook():
         }, indent=2))
 
 
+
 CLAIM_TTL = 120  # seconds a claimed session is hidden from other windows
+CRON_MAX_AGE = 30 * 86400  # Claude deletes a recurring job after 30 days
+WAITS_ON_USER = {"AskUserQuestion", "ExitPlanMode"}  # pending tools that are not work in progress
+
+
+def _text(content):
+    if isinstance(content, str):
+        return content
+    return "".join(b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
+
+
+def _blocks(entry, kind):
+    content = (entry.get("message") or {}).get("content")
+    return [b for b in content if isinstance(b, dict) and b.get("type") == kind] if isinstance(content, list) else []
+
+
+def _epoch(entry):
+    try:
+        return calendar.timegm(time.strptime(entry["timestamp"][:19], "%Y-%m-%dT%H:%M:%S"))
+    except (KeyError, ValueError):
+        return time.time()
+
+
+def _mid_turn(last):
+    """True if the last user or assistant entry shows a turn that was still running."""
+    if not last:
+        return False
+    if last["type"] == "assistant":
+        pending = {b.get("name") for b in _blocks(last, "tool_use")}
+        return (last["message"].get("stop_reason") not in ("end_turn", "stop_sequence")
+                and not pending & WAITS_ON_USER)
+    if _blocks(last, "tool_result"):
+        return True
+    text = _text(last["message"].get("content")).lstrip()
+    # Esc by the user, a local command such as /model, or a notice Claude Code
+    # adds on exit or rename: nothing was running.
+    return not text.startswith(("[Request interrupted", "<local-command", "<command-name>",
+                                "<task-notification>", "<system-reminder>"))
+
+
+def _fired(wakeup, text):
+    """True if `text` is the prompt a ScheduleWakeup put in when it fired."""
+    prompt = (wakeup.get("prompt") or "").strip()
+    if prompt.startswith("/loop") or prompt == "<<autonomous-loop-dynamic>>":
+        return "<command-name>/loop</command-name>" in text
+    return bool(prompt) and prompt[:200] in text
+
+
+def revive_prompt(path):
+    """The prompt that brings a killed session back to work, or None.
+
+    Reads the transcript for three things a restart loses. The session itself
+    knows from its conversation how to pick them up again:
+    - a turn in progress: the last message is a tool call, a tool result or a
+      prompt with no finished answer. An Esc by the user or a question waiting
+      for the user does not count.
+    - a self-paced /loop: its last ScheduleWakeup was neither `stop` nor fired
+      without a successor.
+    - cron jobs: CronCreate jobs live only in the process, so any job not
+      deleted, expired or already fired is gone.
+    """
+    calls, crons, last, wakeup = {}, {}, None, None
+    for line in open(path, encoding="utf-8", errors="replace"):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get("type") not in ("user", "assistant") or e.get("isSidechain"):
+            continue
+        last = e
+        for b in _blocks(e, "tool_use"):
+            calls[b.get("id")] = b
+            if b.get("name") == "ScheduleWakeup":
+                wakeup = None if (b.get("input") or {}).get("stop") else b["input"]
+            elif b.get("name") == "CronDelete":
+                crons.pop((b.get("input") or {}).get("id"), None)
+        for b in _blocks(e, "tool_result"):
+            call = calls.get(b.get("tool_use_id")) or {}
+            if call.get("name") == "CronCreate" and not b.get("is_error"):
+                result = e.get("toolUseResult") if isinstance(e.get("toolUseResult"), dict) else {}
+                job = result.get("id") or next(iter(re.findall(r"job ([0-9a-f]{8})", _text(b.get("content")) or str(b.get("content")))), None)
+                if job:
+                    crons[job] = (call.get("input") or {}, _epoch(e), result.get("nextFireAt"))
+        if e["type"] == "user" and wakeup and _fired(wakeup, _text(e["message"].get("content"))):
+            wakeup = {**wakeup, "fired": True}
+
+    interrupted = _mid_turn(last)
+    if wakeup and wakeup.get("fired") and not interrupted:
+        wakeup = None  # the last iteration ended without scheduling another
+    now = time.time()
+    looping = wakeup or any(
+        now - created < CRON_MAX_AGE if job.get("recurring", True) else (fire_at or 0) / 1000 > now
+        for job, created, fire_at in crons.values())
+    if looping:
+        return "Continue after interruption and re-arm loop"
+    return "Continue after interruption" if interrupted else None
 
 
 def claim(dry_run=False):
@@ -210,7 +308,8 @@ def claim(dry_run=False):
             continue
         if time.time() - e.get("claimed_at", 0) < CLAIM_TTL:
             continue
-        dead.append({"id": e["session_id"], "cwd": e["cwd"], "title": title_of(e)})
+        dead.append({"id": e["session_id"], "cwd": e["cwd"], "title": title_of(e),
+                     "prompt": revive_prompt(path)})
         if not dry_run:
             e["claimed_at"] = time.time()
             (REGISTRY / f"{e['session_id']}.json").write_text(json.dumps(e, indent=2))
