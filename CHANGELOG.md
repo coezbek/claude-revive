@@ -9,6 +9,9 @@
   as it was.
 - Closing a Claude tab yourself unregisters its session, so it no longer comes
   back on the next restore. Tabs closed by a VS Code restart or update still do.
+- A tab that switches to another session, with `/resume` or by starting a new
+  `claude`, drops the old session from the registry. The old one no longer
+  reopens as an extra tab, and the new one keeps the tab's place in the order.
 
 ## 0.1.1
 

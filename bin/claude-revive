@@ -180,6 +180,13 @@ def hook():
         except (OSError, ValueError):
             order = None
         shell = pid and shell_order(pid)  # [start epoch, pid]: one terminal, even if pids repeat
+        # A tab that switches to another session (/resume, or a new claude after
+        # the last one ended) replaces the one it ran: that one must not come
+        # back, and this one takes over its place among the tabs.
+        for old in [e for e in entries() if shell and e["session_id"] != sid
+                    and e.get("shell") == shell and e.get("boot_id") == boot_id()]:
+            order = old["order"] or order
+            (REGISTRY / f"{old['session_id']}.json").unlink(missing_ok=True)
         f.write_text(json.dumps({
             "session_id": sid,
             "cwd": event.get("cwd") or os.getcwd(),

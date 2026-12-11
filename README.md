@@ -64,7 +64,8 @@ A session is restorable when it is registered and its `claude` process is gone.
 
 - **Registered:** the SessionStart hook registers every session when it starts.
 - **Unregistered:** a deliberate end removes a session: `/exit`, Ctrl+D,
-  `/clear`, logout, or closing its tab yourself.
+  `/clear`, logout, or closing its tab yourself. So does switching the tab to
+  another session with `/resume`; the new session takes the tab's place.
 - **Not restorable:** a session that ended before its first prompt. Claude has
   no conversation to resume yet, so Claude Revive drops it.
 
