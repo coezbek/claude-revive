@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Restore picks up where a session stopped. A session killed in the middle of
   a turn resumes with "Continue after interruption"; one with a `/loop` or
