@@ -279,6 +279,12 @@ def _mid_turn(last):
                                 "<task-notification>", "<system-reminder>"))
 
 
+def _end_monitors(monitors, text):
+    """Drop the Monitors whose final notice (expired, finished, killed) is in `text`."""
+    for tool in re.findall(r"<tool-use-id>(\w+)</tool-use-id>\s*(?:<output-file>.*?</output-file>\s*)?<status>", text, re.S):
+        monitors.pop(tool, None)
+
+
 def _fired(wakeup, text):
     """True if `text` is the prompt a ScheduleWakeup put in when it fired."""
     prompt = (wakeup.get("prompt") or "").strip()
@@ -299,13 +305,19 @@ def revive_prompt(path):
       without a successor.
     - cron jobs: CronCreate jobs live only in the process, so any job not
       deleted, expired or already fired is gone.
+    - watches: a Monitor that neither reported its end nor reached its expiry
+      before the transcript stops was still running. Watch loops such as the
+      PR review restart theirs each time one ends.
     """
-    calls, crons, last, wakeup = {}, {}, None, None
+    calls, crons, monitors, last, wakeup, end = {}, {}, {}, None, None, ""
     for line in open(path, encoding="utf-8", errors="replace"):
         try:
             e = json.loads(line)
         except ValueError:
             continue
+        end = max(end, e.get("timestamp") or "")
+        if e.get("type") == "attachment":  # a notice that arrived during a turn
+            _end_monitors(monitors, str((e.get("attachment") or {}).get("prompt", "")))
         if e.get("type") not in ("user", "assistant") or e.get("isSidechain"):
             continue
         last = e
@@ -315,21 +327,30 @@ def revive_prompt(path):
                 wakeup = None if (b.get("input") or {}).get("stop") else b["input"]
             elif b.get("name") == "CronDelete":
                 crons.pop((b.get("input") or {}).get("id"), None)
+            elif b.get("name") == "TaskStop":
+                task = (b.get("input") or {}).get("task_id")
+                monitors = {k: m for k, m in monitors.items() if m[0] != task}
         for b in _blocks(e, "tool_result"):
             call = calls.get(b.get("tool_use_id")) or {}
+            started = re.search(r"\(task (\w+), expires in (\d+)([smh])", _text(b.get("content")) or str(b.get("content")))
+            if call.get("name") == "Monitor" and started and not b.get("is_error"):
+                task, n, unit = started.groups()
+                monitors[call["id"]] = (task, _epoch(e) + int(n) * {"s": 1, "m": 60, "h": 3600}[unit])
             if call.get("name") == "CronCreate" and not b.get("is_error"):
                 result = e.get("toolUseResult") if isinstance(e.get("toolUseResult"), dict) else {}
                 job = result.get("id") or next(iter(re.findall(r"job ([0-9a-f]{8})", _text(b.get("content")) or str(b.get("content")))), None)
                 if job:
                     crons[job] = (call.get("input") or {}, _epoch(e), result.get("nextFireAt"))
-        if e["type"] == "user" and wakeup and _fired(wakeup, _text(e["message"].get("content"))):
+        text = _text(e["message"].get("content")) if e["type"] == "user" else ""
+        if wakeup and _fired(wakeup, text):
             wakeup = {**wakeup, "fired": True}
+        _end_monitors(monitors, text)
 
     interrupted = _mid_turn(last)
     if wakeup and wakeup.get("fired") and not interrupted:
         wakeup = None  # the last iteration ended without scheduling another
-    now = time.time()
-    looping = wakeup or any(
+    now, stopped = time.time(), _epoch({"timestamp": end})
+    looping = wakeup or any(expiry > stopped for _, expiry in monitors.values()) or any(
         now - created < CRON_MAX_AGE if job.get("recurring", True) else (fire_at or 0) / 1000 > now
         for job, created, fire_at in crons.values())
     if looping:

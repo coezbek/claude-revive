@@ -23,7 +23,7 @@ Install it from the [VS Code Marketplace](https://marketplace.visualstudio.com/i
 - **One window only.** When several VS Code windows start at once, only the
   first one that restores gets the sessions.
 - **Back to work.** A session killed in the middle of a turn is told to
-  continue, and one running a `/loop` is told to re-arm it. See
+  continue, and one running a `/loop` or a watch is told to re-arm it. See
   [Picking up where it stopped](#picking-up-where-it-stopped).
 - **Sessions without a terminal.** Sometimes `claude` keeps running after its
   tab closed, stopped and out of reach. Claude Revive finds these and offers to
@@ -80,11 +80,11 @@ prompt after `claude --resume <id>` when the session needs one:
 | The session was | It resumes with |
 |---|---|
 | in the middle of a turn | `Continue after interruption` |
-| running a `/loop`, cron jobs or reminders | `Continue after interruption and re-arm loop` |
+| running a `/loop`, cron jobs, reminders or a `Monitor` watch | `Continue after interruption and re-arm loop` |
 | idle, stopped with Esc, or waiting for your answer | no prompt, as before |
 
-Loops need this because Claude Code keeps scheduled jobs in memory only: they
-end with the process, even when the conversation comes back. The session
+Loops need this because Claude Code keeps scheduled jobs and `Monitor`
+watches in memory only: they end with the process, even when the conversation comes back. The session
 knows from its conversation which ones to set up again.
 
 ## How it works

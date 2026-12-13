@@ -18,6 +18,9 @@
   transcript is not, and the next restore dropped the session as never
   started. The registry now keeps the folder Claude was started in and the
   first transcript path it learns.
+- A session that was watching with `Monitor`, such as the PR review watch,
+  resumes with "re-arm loop" too, when its watch had neither ended nor expired
+  by the time the session was killed.
 
 ## 0.1.1
 
