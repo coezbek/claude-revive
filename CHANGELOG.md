@@ -12,6 +12,12 @@
 - A tab that switches to another session, with `/resume` or by starting a new
   `claude`, drops the old session from the registry. The old one no longer
   reopens as an extra tab, and the new one keeps the tab's place in the order.
+- A session that moved to another folder with `cd` is restored again. Claude
+  reports the moved folder to the hooks, and the registry took it as the
+  session's folder. The restore then started Claude there, where the
+  transcript is not, and the next restore dropped the session as never
+  started. The registry now keeps the folder Claude was started in and the
+  first transcript path it learns.
 
 ## 0.1.1
 

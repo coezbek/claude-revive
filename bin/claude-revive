@@ -42,6 +42,7 @@ import time
 from pathlib import Path
 
 REGISTRY = Path.home() / ".claude" / "open-sessions"
+PROJECTS = Path.home() / ".claude" / "projects"  # transcripts, one folder per launch folder
 DELIBERATE_EXITS = {"prompt_input_exit", "logout", "clear"}
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
 INBOX = DATA / "claude-revive" / "inbox"  # made by the extension, shared by all windows
@@ -71,6 +72,36 @@ def has_terminal(pid):
         return os.readlink(f"/proc/{pid}/fd/0").startswith(("/dev/pts/", "/dev/tty"))
     except OSError:
         return True  # cannot tell: track it rather than lose it
+
+
+def launch_folder(pid):
+    """The folder claude `pid` was started in.
+
+    A `cd` in the Bash tool moves the folder Claude reports to hooks as `cwd`,
+    but not the process's own, which is where Claude keeps the transcript.
+    """
+    try:
+        return os.readlink(f"/proc/{pid}/cwd")
+    except (OSError, TypeError):
+        return None
+
+
+def find_transcript(sid):
+    found = next(PROJECTS.glob(f"*/{sid}.jsonl"), None)
+    return str(found) if found else None
+
+
+def transcript_of(event):
+    """Path of the session's transcript, also for one resumed in another folder.
+
+    Claude reports a path under the folder it was launched in. A session
+    resumed elsewhere keeps writing to its old transcript, so when the reported
+    file does not exist yet for a session that has one, look it up by ID.
+    """
+    path = event.get("transcript_path")
+    if event.get("source") in ("startup", "clear") or (path and os.path.exists(path)):
+        return path
+    return find_transcript(event["session_id"]) or path
 
 
 def shell_order(pid):
@@ -173,12 +204,14 @@ def hook():
         pid = claude_pid()
         if pid and not has_terminal(pid):
             return  # headless `claude -p` from a script: nothing to restore
-        # Keep the first sort key. A restore opens all shells at once in
+        # Keep the first folder, transcript and sort key. Later events report
+        # the folder a `cd` moved to, and a restore opens all shells at once in
         # random PID order, which would scramble the tabs on the next restore.
         try:
-            order = json.loads(f.read_text()).get("order")
+            known = json.loads(f.read_text())
         except (OSError, ValueError):
-            order = None
+            known = {}
+        order = known.get("order")
         shell = pid and shell_order(pid)  # [start epoch, pid]: one terminal, even if pids repeat
         # A tab that switches to another session (/resume, or a new claude after
         # the last one ended) replaces the one it ran: that one must not come
@@ -189,8 +222,8 @@ def hook():
             (REGISTRY / f"{old['session_id']}.json").unlink(missing_ok=True)
         f.write_text(json.dumps({
             "session_id": sid,
-            "cwd": event.get("cwd") or os.getcwd(),
-            "transcript_path": event.get("transcript_path"),
+            "cwd": known.get("cwd") or launch_folder(pid) or event.get("cwd") or os.getcwd(),
+            "transcript_path": known.get("transcript_path") or transcript_of(event),
             "pid": pid,
             "boot_id": boot_id(),
             "started": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -370,12 +403,10 @@ def list_():
 
 
 def add(sid, cwd, pid=None):
-    projects = Path.home() / ".claude" / "projects"
-    transcript = next(projects.glob(f"*/{sid}.jsonl"), None)
     REGISTRY.mkdir(parents=True, exist_ok=True)
     (REGISTRY / f"{sid}.json").write_text(json.dumps({
         "session_id": sid, "cwd": cwd,
-        "transcript_path": str(transcript) if transcript else None,
+        "transcript_path": find_transcript(sid),
         "pid": int(pid) if pid else None, "boot_id": boot_id() if pid else None, "started": time.strftime("%Y-%m-%d %H:%M:%S"),
         "order": shell_order(int(pid)) if pid else None,
     }, indent=2))

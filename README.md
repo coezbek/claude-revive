@@ -134,8 +134,9 @@ Claude Revive makes no network requests.
 - Sessions started before the hooks were added are not tracked. Add one by hand
   with `claude-revive add <id> <folder>`, or resume it once with
   `claude --resume <id>`.
-- `claude --resume` only finds a session from the folder it was started in.
-  Claude Revive opens each terminal in that folder.
+- Claude Revive opens each terminal in the folder Claude was started in, also
+  for a session that later moved elsewhere with `cd`. That folder holds the
+  session's transcript, `CLAUDE.md` and settings.
 - The hooks track every interactive Claude session on the machine, also ones
   started outside VS Code. Headless `claude -p` runs are skipped.
 
