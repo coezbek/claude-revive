@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Track open Claude sessions so they can be resumed after a reboot.
+"""Track open Claude and Codex sessions so they can be resumed after a reboot.
 
 Claude hooks keep a registry of open sessions: SessionStart adds one, SessionEnd
 removes it. A reboot kills sessions without SessionEnd, so their entries stay.
+Codex has no such hooks in the tab's process, so `codex-sweep`, run by the
+extension every 30 s, registers the Codex TUIs it sees and restore types
+`codex resume <id>` for them.
 The VS Code extension copies this file to ~/.local/share/claude-revive/ and
 calls `claude-revive claim --dry-run` on startup, then `claim` on Restore, then opens one bash terminal per killed
 session and types `claude --resume <id>` into it. It also asks about orphans:
@@ -18,10 +21,11 @@ Usage:
   claude-revive list            # show registered sessions and whether they are alive
   claude-revive claim           # print killed sessions as JSON, hide them for 2 min (used by the extension)
   claude-revive claim --dry-run # print killed sessions only
+  claude-revive codex-sweep     # register the Codex sessions open in terminals (the extension runs it)
   claude-revive orphans         # print sessions still running without a terminal, as JSON
   claude-revive reap <id>       # end an orphaned session so it can be restored
   claude-revive forget <pid>    # unregister the sessions of a closed terminal (shell pid)
-  claude-revive add <id> <cwd> [pid]  # register a session by hand
+  claude-revive add <id> <cwd> [pid]  # register a Claude session or Codex thread by hand
   claude-revive open [--cwd DIR] [PROMPT]  # new Claude terminal in this VS Code window
   claude-revive fork [ID]       # new terminal with a fork of session ID (default: this one)
 
@@ -122,11 +126,12 @@ def shell_order(pid):
 
 
 def live_pid(entry):
-    """PID of the session's claude process, or of any claude with --resume <id>."""
+    """PID of the session's process, or of any claude or codex naming its ID."""
+    tool = entry.get("kind", "claude")
     pid = entry.get("pid")
     if pid and entry.get("boot_id") == boot_id():
         try:
-            if Path(f"/proc/{pid}/comm").read_text().strip() == "claude":
+            if Path(f"/proc/{pid}/comm").read_text().strip() == tool:
                 return pid
         except OSError:
             pass
@@ -138,7 +143,7 @@ def live_pid(entry):
             args = (proc / "cmdline").read_bytes().split(b"\0")
         except OSError:
             continue
-        if args and args[0].endswith(b"claude") and sid.encode() in args:
+        if args and args[0].endswith(tool.encode()) and sid.encode() in args:
             return int(proc.name)
     return None
 
@@ -164,7 +169,9 @@ def title_of(entry):
     """Latest custom or AI title from the transcript, else a short fallback."""
     path = entry.get("transcript_path")
     title = None
-    if path and os.path.exists(path):
+    if entry.get("kind") == "codex":
+        title = codex_threads([entry["session_id"]]).get(entry["session_id"], (None, None))[1]
+    elif path and os.path.exists(path):
         out = subprocess.run(
             ["grep", "-ohE", '"(customTitle|aiTitle)":"[^"]*"', path],
             capture_output=True, text=True,
@@ -231,6 +238,149 @@ def hook():
             "shell": shell,
             "order": order or shell,
         }, indent=2))
+
+
+CODEX = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def _codex_db(name):
+    """Read-only connection to one of Codex's SQLite files, or None."""
+    import sqlite3
+    path = CODEX / name
+    if not path.exists():
+        return None
+    try:
+        return sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2)
+    except sqlite3.Error:
+        return None
+
+
+def codex_threads(ids):
+    """{id: (rollout_path, title)} for the interactive Codex threads among `ids`."""
+    db = _codex_db("state_5.sqlite")
+    if not db or not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    try:
+        rows = db.execute(f"select id, rollout_path, coalesce(nullif(name, ''), title) from threads"
+                          f" where id in ({marks}) and source in ('vscode', 'cli')", list(ids)).fetchall()
+    except Exception:
+        return {}
+    # The title is the whole first prompt: keep its first line.
+    return {i: (path, (title or "").strip().split("\n")[0][:80]) for i, path, title in rows}
+
+
+def codex_thread_of(pid, args, start):
+    """The interactive thread Codex TUI `pid` shows, or None before its first prompt.
+
+    Codex keeps no file open that names the thread, so ask three sources:
+    - its log lines, tagged `pid:<pid>:…` with the thread; the newest wins, so a
+      `/new` or `/resume` inside the tab is followed. Codex prunes old lines.
+    - `codex resume <id>` on its command line.
+    - the first interactive thread started in its folder after it started.
+    """
+    db = _codex_db("logs_2.sqlite")
+    seen = []
+    if db:
+        try:
+            seen = [r[0] for r in db.execute(
+                "select thread_id from logs where process_uuid like ? and thread_id is not null"
+                " group by thread_id order by max(ts) desc", (f"pid:{pid}:%",))]
+        except Exception:
+            pass
+    seen += [a for a in args if UUID.match(a)]
+    known = codex_threads(seen)
+    found = next((t for t in seen if t in known), None)
+    if found or not start:
+        return found
+    state = _codex_db("state_5.sqlite")
+    try:
+        row = state and state.execute(
+            "select id from threads where source in ('vscode', 'cli') and cwd = ? and created_at >= ?"
+            " order by created_at limit 1", (launch_folder(pid), int(start) - 5)).fetchone()
+    except Exception:
+        row = None
+    return row[0] if row else None
+
+
+def proc_start(pid):
+    """Start of process `pid` in epoch seconds, or None."""
+    try:
+        ticks = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19])
+        btime = next(int(l.split()[1]) for l in open("/proc/stat") if l.startswith("btime"))
+        return btime + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
+
+
+def codex_tuis():
+    """(pid, args) of every interactive Codex TUI: `codex` in a terminal, run by a shell."""
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            if (proc / "comm").read_text().strip() != "codex":
+                continue
+            args = [a.decode() for a in (proc / "cmdline").read_bytes().split(b"\0") if a]
+        except OSError:
+            continue
+        pid = int(proc.name)
+        # The app-server daemon and `codex exec` runs are no tabs to restore.
+        if len(args) > 1 and args[1] in ("app-server", "exec", "e", "mcp", "mcp-server"):
+            continue
+        if has_terminal(pid) and shell_order(pid):
+            yield pid, args
+
+
+def shell_alive(entry):
+    """True if the shell that ran the session still runs: its tab is still open."""
+    shell = entry.get("shell")
+    if not shell or entry.get("boot_id") != boot_id():
+        return False
+    start = proc_start(shell[1])
+    return start is not None and abs(start - shell[0]) < 2
+
+
+def codex_sweep():
+    """Register the Codex sessions open in terminals. The extension calls it every 30 s.
+
+    Codex has no hooks that run in the tab's process, so the registry is kept by
+    looking: each live TUI gets an entry, keyed like a Claude session. A Codex
+    that ended while its shell lives on was quit on purpose and is dropped. One
+    whose shell died too was killed with its tab, and stays to be restored.
+    """
+    REGISTRY.mkdir(parents=True, exist_ok=True)
+    live = {}
+    for pid, args in codex_tuis():
+        sid = codex_thread_of(pid, args, proc_start(pid))
+        if sid:
+            live[sid] = pid
+    known = {e["session_id"]: e for e in entries() if e.get("kind") == "codex"}
+    threads = codex_threads(list(live))
+    for sid, pid in live.items():
+        e = known.get(sid, {})
+        shell = shell_order(pid)
+        if e.get("pid") == pid and e.get("boot_id") == boot_id():
+            continue
+        # A tab that switched to another thread hands its place to the new one.
+        for old in [o for o in known.values() if o["session_id"] != sid and o.get("shell") == shell
+                    and o.get("boot_id") == boot_id()]:
+            (REGISTRY / f"{old['session_id']}.json").unlink(missing_ok=True)
+        (REGISTRY / f"{sid}.json").write_text(json.dumps({
+            "kind": "codex",
+            "session_id": sid,
+            "cwd": e.get("cwd") or launch_folder(pid),
+            "transcript_path": threads.get(sid, (None,))[0] or e.get("transcript_path"),
+            "pid": pid,
+            "boot_id": boot_id(),
+            "started": e.get("started") or time.strftime("%Y-%m-%d %H:%M:%S"),
+            "shell": shell,
+            "order": e.get("order") or shell,
+        }, indent=2))
+    for sid, e in known.items():
+        if sid not in live and not is_alive(e) and shell_alive(e):
+            (REGISTRY / f"{sid}.json").unlink(missing_ok=True)
 
 
 def forget(shell):
@@ -386,8 +536,9 @@ def claim(dry_run=False):
             continue
         if time.time() - e.get("claimed_at", 0) < CLAIM_TTL:
             continue
-        dead.append({"id": e["session_id"], "cwd": e["cwd"], "title": title_of(e),
-                     "prompt": revive_prompt(path)})
+        codex = e.get("kind") == "codex"
+        dead.append({"id": e["session_id"], "kind": e.get("kind", "claude"), "cwd": e["cwd"],
+                     "title": title_of(e), "prompt": None if codex else revive_prompt(path)})
         if not dry_run:
             e["claimed_at"] = time.time()
             (REGISTRY / f"{e['session_id']}.json").write_text(json.dumps(e, indent=2))
@@ -398,7 +549,7 @@ def orphans():
     """Print sessions whose claude still runs without a terminal, as JSON."""
     out = []
     for e in entries():
-        pid = live_pid(e)
+        pid = e.get("kind") != "codex" and live_pid(e)
         if pid and is_orphan(pid):
             out.append({"id": e["session_id"], "cwd": e["cwd"], "title": title_of(e), "pid": pid})
     print(json.dumps(out, ensure_ascii=False))
@@ -428,14 +579,16 @@ def list_():
     for e in entries():
         pid = live_pid(e)
         state = ("ORPHN" if is_orphan(pid) else "alive") if pid else "DEAD "
-        print(f"{state}  {e['session_id']}  {e['cwd']}  {title_of(e)}")
+        print(f"{state}  {e.get('kind', 'claude'):6}  {e['session_id']}  {e['cwd']}  {title_of(e)}")
 
 
 def add(sid, cwd, pid=None):
     REGISTRY.mkdir(parents=True, exist_ok=True)
+    codex = codex_threads([sid]).get(sid)  # a Codex thread ID, else a Claude session
     (REGISTRY / f"{sid}.json").write_text(json.dumps({
+        **({"kind": "codex"} if codex else {}),
         "session_id": sid, "cwd": cwd,
-        "transcript_path": find_transcript(sid),
+        "transcript_path": codex[0] if codex else find_transcript(sid),
         "pid": int(pid) if pid else None, "boot_id": boot_id() if pid else None, "started": time.strftime("%Y-%m-%d %H:%M:%S"),
         "order": shell_order(int(pid)) if pid else None,
     }, indent=2))
@@ -506,6 +659,8 @@ if __name__ == "__main__":
         claim(dry_run="--dry-run" in args)
     elif cmd == "forget" and len(args) == 1:
         forget(int(args[0]))
+    elif cmd == "codex-sweep":
+        codex_sweep()
     elif cmd == "orphans":
         orphans()
     elif cmd == "reap" and len(args) == 1:

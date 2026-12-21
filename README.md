@@ -1,7 +1,7 @@
 # Claude Revive
 
-Get your Claude Code sessions back after a reboot, a VS Code update or a closed
-window.
+Get your Claude Code and Codex sessions back after a reboot, a VS Code update or
+a closed window.
 
 You run five Claude Code sessions in VS Code terminals. VS Code updates and
 restarts. The terminals are gone, and so is the list of which session ran in
@@ -25,6 +25,9 @@ Install it from the [VS Code Marketplace](https://marketplace.visualstudio.com/i
 - **Back to work.** A session killed in the middle of a turn is told to
   continue, and one running a `/loop` or a watch is told to re-arm it. See
   [Picking up where it stopped](#picking-up-where-it-stopped).
+- **Codex too.** Codex sessions open in terminals are restored with
+  `codex resume <id>`, in their place among the Claude tabs. See
+  [Codex sessions](#codex-sessions).
 - **Sessions without a terminal.** Sometimes `claude` keeps running after its
   tab closed, stopped and out of reach. Claude Revive finds these and offers to
   end them and reopen them in the current window. The conversation is kept.
@@ -86,6 +89,22 @@ prompt after `claude --resume <id>` when the session needs one:
 Loops need this because Claude Code keeps scheduled jobs and `Monitor`
 watches in memory only: they end with the process, even when the conversation comes back. The session
 knows from its conversation which ones to set up again.
+
+## Codex sessions
+
+Codex runs each session in a background service, so no hook runs in the
+tab, and Codex keeps no file open that names its session. While VS Code runs,
+the extension therefore looks every 30 seconds at the `codex` processes in
+terminals. It learns each one's session from Codex's log, from
+`codex resume <id>` on its command line, or from the first session started in
+its folder after it, and registers it next to the Claude sessions.
+
+- **Restored:** a Codex session whose tab was closed by a restart, an update or
+  a closed window.
+- **Unregistered:** quitting Codex while its tab stays open, or closing the tab
+  yourself.
+- **Not tracked:** a Codex that has not had its first prompt yet, and one
+  started less than 30 seconds before VS Code went down.
 
 ## How it works
 

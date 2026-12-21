@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Codex sessions come back too. Codex runs its sessions in a background
+  service, so no hook runs in the tab. Instead the extension looks every 30
+  seconds which Codex sessions are open in terminals and registers them. After
+  a restart, restore opens them with `codex resume <id>`, in their old place
+  among the Claude tabs. Quitting Codex in its tab unregisters the session;
+  closing the tab yourself does too.
 - Restore no longer opens every session twice. Reading long transcripts takes
   seconds, and a second Restore in that time opened them all again. It now waits
   for the first and finds nothing left to open.

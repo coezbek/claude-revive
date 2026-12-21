@@ -1,7 +1,8 @@
-// Reopens Claude sessions killed by a reboot.
+// Reopens Claude and Codex sessions killed by a reboot.
 // On startup it asks the claude-revive helper which sessions died. If any did,
 // it offers to restore them: one normal bash terminal per session, with
-// `claude --resume <id>` typed in. When Claude exits, the bash stays.
+// `claude --resume <id>` or `codex resume <id>` typed in. When it exits, the bash stays.
+// Codex has no hooks that run in its tab, so a sweep every 30 s registers its sessions.
 // It also asks about orphans: sessions whose terminal closed while claude kept
 // running. They sit stopped with no tab, and restore skips them as alive.
 const vscode = require('vscode');
@@ -137,16 +138,19 @@ async function restore() {
   // Claiming unregisters the sessions, so a second window will not reopen them.
   const sessions = await claim(false);
   for (const s of sessions) {
+    const codex = s.kind === 'codex';
     // No `name`: a fixed name blocks the titles Claude sets (✳ working, moon done).
     // Plain login bash: a default profile that starts claude would eat the typed command.
-    const term = vscode.window.createTerminal({ cwd: s.cwd, shellPath: 'bash', shellArgs: ['-l'], iconPath: CLAUDE_ICON });
+    const term = vscode.window.createTerminal({
+      cwd: s.cwd, shellPath: 'bash', shellArgs: ['-l'], iconPath: codex ? undefined : CLAUDE_ICON });
     // The helper gives a prompt when the session was mid-turn or ran a loop or cron job.
-    term.sendText(`claude --resume ${s.id}${s.prompt ? ' ' + quote(s.prompt) : ''}`);
+    term.sendText(codex ? `codex resume ${s.id}`
+      : `claude --resume ${s.id}${s.prompt ? ' ' + quote(s.prompt) : ''}`);
   }
   if (sessions.length) {
-    vscode.window.showInformationMessage(`Restored ${sessions.length} Claude session(s).`);
+    vscode.window.showInformationMessage(`Restored ${sessions.length} session(s).`);
   } else {
-    vscode.window.showInformationMessage('No killed Claude sessions to restore.');
+    vscode.window.showInformationMessage('No killed sessions to restore.');
   }
 }
 
@@ -162,7 +166,7 @@ async function offer() {
   if (!pending.length) return;
   const n = pending.length;
   const choice = await vscode.window.showInformationMessage(
-    `${n} Claude session${n > 1 ? 's were' : ' was'} killed by a restart. Restore ${n > 1 ? 'them' : 'it'} as terminals?`,
+    `${n} session${n > 1 ? 's were' : ' was'} killed by a restart. Restore ${n > 1 ? 'them' : 'it'} as terminals?`,
     'Restore', 'Not now'
   );
   if (choice === 'Restore') await restore();
@@ -230,6 +234,15 @@ function watchClosedTerminals(context) {
     }));
 }
 
+// Registers the Codex sessions open in terminals. Runs while VS Code runs, so the
+// last sweep before a crash is at most 30 s old.
+function sweepCodex(context) {
+  const sweep = () => run(['codex-sweep']).catch(() => {});
+  const timer = setInterval(sweep, 30_000);
+  context.subscriptions.push({ dispose: () => clearInterval(timer) });
+  sweep();
+}
+
 function activate(context) {
   context.subscriptions.push(
     vscode.commands.registerCommand('claudeRevive.newTerminal', () => newTerminal()));
@@ -252,6 +265,7 @@ function activate(context) {
       setupHooks().catch(e => vscode.window.showErrorMessage(`claude-revive failed: ${e.message}`)))
   );
   offerHooks(context);
+  sweepCodex(context); // never drops a session whose tab died, so it can run before the restore
   offer();
 }
 
