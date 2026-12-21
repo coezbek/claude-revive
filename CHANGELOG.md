@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 
 - Sessions you quit no longer come back after a restart. Two cases slipped
   through: Claude left with Ctrl+C or Ctrl+D in its "Background work is running"
