@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Restore no longer opens every session twice. Reading long transcripts takes
+  seconds, and a second Restore in that time opened them all again. It now waits
+  for the first and finds nothing left to open.
+
 ## 0.2.0
 
 - Restore picks up where a session stopped. A session killed in the middle of

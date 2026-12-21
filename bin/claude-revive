@@ -32,6 +32,7 @@ name "<original title> - <hh:mm> fork". Without an ID, `fork` takes the Claude
 session it runs in, e.g. `!claude-revive fork`.
 """
 import calendar
+import fcntl
 import json
 import os
 import re
@@ -364,7 +365,14 @@ def claim(dry_run=False):
     A claim only hides the session for CLAIM_TTL, so a second window does not
     reopen it. If the resume never starts, it becomes restorable again. Once it
     runs, its SessionStart hook rewrites the entry and the alive check takes over.
+
+    Reading long transcripts takes seconds. The lock makes a second Restore in
+    that time wait, then find everything claimed, instead of opening all twice.
     """
+    REGISTRY.mkdir(parents=True, exist_ok=True)
+    lock = open(REGISTRY / ".claim.lock", "w")  # held until this process exits
+    if not dry_run:
+        fcntl.flock(lock, fcntl.LOCK_EX)
     dead = []
     for e in entries():
         if is_alive(e):
