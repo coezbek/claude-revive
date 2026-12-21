@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - Codex sessions come back too. Codex runs its sessions in a background
   service, so no hook runs in the tab. Instead the extension looks every 30
