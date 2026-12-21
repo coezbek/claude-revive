@@ -234,12 +234,18 @@ function watchClosedTerminals(context) {
     }));
 }
 
-// Registers the Codex sessions open in terminals. Runs while VS Code runs, so the
-// last sweep before a crash is at most 30 s old.
-function sweepCodex(context) {
-  const sweep = () => run(['codex-sweep']).catch(() => {});
+// Registers open Codex sessions and drops sessions that were quit. Runs while VS
+// Code runs, so the last sweep before a crash is at most 30 s old. It also runs as
+// soon as a claude or codex command ends: quit and the shell closed right after
+// would otherwise look like a tab killed by a restart, and come back.
+function watchSessions(context) {
+  const sweep = () => run(['sweep']).catch(() => {});
   const timer = setInterval(sweep, 30_000);
-  context.subscriptions.push({ dispose: () => clearInterval(timer) });
+  context.subscriptions.push(
+    { dispose: () => clearInterval(timer) },
+    vscode.window.onDidEndTerminalShellExecution(e => {
+      if (/\b(claude|codex)\b/.test(e.execution.commandLine.value)) sweep();
+    }));
   sweep();
 }
 
@@ -265,7 +271,7 @@ function activate(context) {
       setupHooks().catch(e => vscode.window.showErrorMessage(`claude-revive failed: ${e.message}`)))
   );
   offerHooks(context);
-  sweepCodex(context); // never drops a session whose tab died, so it can run before the restore
+  watchSessions(context); // never drops a session whose tab died, so it can run before the restore
   offer();
 }
 

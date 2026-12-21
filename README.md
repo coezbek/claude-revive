@@ -73,7 +73,8 @@ A session is restorable when it is registered and its `claude` process is gone.
   no conversation to resume yet, so Claude Revive drops it.
 
 VS Code tells a tab you closed apart from one a restart or update closed, so
-only the second kind comes back.
+only the second kind comes back. If Claude or Codex ended but the tab's shell is
+still running, you quit it on purpose, so it does not come back either.
 
 ## Picking up where it stopped
 

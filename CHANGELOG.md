@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Sessions you quit no longer come back after a restart. Two cases slipped
+  through: Claude left with Ctrl+C or Ctrl+D in its "Background work is running"
+  dialog, and Codex quit less than 30 seconds before its shell was closed. Claude
+  Revive now looks as soon as a `claude` or `codex` command ends: if the shell is
+  still there, you quit it on purpose.
+- Needs VS Code 1.93 or later.
+
 ## 0.3.0
 
 - Codex sessions come back too. Codex runs its sessions in a background

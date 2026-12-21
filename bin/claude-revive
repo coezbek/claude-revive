@@ -3,9 +3,10 @@
 
 Claude hooks keep a registry of open sessions: SessionStart adds one, SessionEnd
 removes it. A reboot kills sessions without SessionEnd, so their entries stay.
-Codex has no such hooks in the tab's process, so `codex-sweep`, run by the
-extension every 30 s, registers the Codex TUIs it sees and restore types
-`codex resume <id>` for them.
+Codex has no such hooks in the tab's process, so `sweep`, run by the extension
+every 30 s and when a claude or codex command ends, registers the Codex TUIs it
+sees and restore types `codex resume <id>` for them. It also drops sessions that
+were quit while their shell lives on.
 The VS Code extension copies this file to ~/.local/share/claude-revive/ and
 calls `claude-revive claim --dry-run` on startup, then `claim` on Restore, then opens one bash terminal per killed
 session and types `claude --resume <id>` into it. It also asks about orphans:
@@ -21,7 +22,7 @@ Usage:
   claude-revive list            # show registered sessions and whether they are alive
   claude-revive claim           # print killed sessions as JSON, hide them for 2 min (used by the extension)
   claude-revive claim --dry-run # print killed sessions only
-  claude-revive codex-sweep     # register the Codex sessions open in terminals (the extension runs it)
+  claude-revive sweep           # register open Codex sessions, drop quit sessions (the extension runs it)
   claude-revive orphans         # print sessions still running without a terminal, as JSON
   claude-revive reap <id>       # end an orphaned session so it can be restored
   claude-revive forget <pid>    # unregister the sessions of a closed terminal (shell pid)
@@ -343,12 +344,10 @@ def shell_alive(entry):
 
 
 def codex_sweep():
-    """Register the Codex sessions open in terminals. The extension calls it every 30 s.
+    """Register the Codex sessions open in terminals.
 
     Codex has no hooks that run in the tab's process, so the registry is kept by
-    looking: each live TUI gets an entry, keyed like a Claude session. A Codex
-    that ended while its shell lives on was quit on purpose and is dropped. One
-    whose shell died too was killed with its tab, and stays to be restored.
+    looking: each live TUI gets an entry, keyed like a Claude session.
     """
     REGISTRY.mkdir(parents=True, exist_ok=True)
     live = {}
@@ -378,8 +377,22 @@ def codex_sweep():
             "shell": shell,
             "order": e.get("order") or shell,
         }, indent=2))
-    for sid, e in known.items():
-        if sid not in live and not is_alive(e) and shell_alive(e):
+
+
+def drop_quit():
+    """Unregister sessions that ended while their shell lives on: quit on purpose.
+
+    One whose shell died too was killed with its tab, and stays to be restored.
+    Claude's SessionEnd reason cannot tell the two apart: Ctrl+C or Ctrl+D in its
+    "Background work is running" dialog gives "other", like a killed tab. The
+    second look skips a tab that is just being killed, its shell last.
+    """
+    def quit_now():
+        return {e["session_id"] for e in entries() if shell_alive(e) and not is_alive(e)}
+    gone = quit_now()
+    if gone:
+        time.sleep(0.5)
+        for sid in gone & quit_now():
             (REGISTRY / f"{sid}.json").unlink(missing_ok=True)
 
 
@@ -659,8 +672,9 @@ if __name__ == "__main__":
         claim(dry_run="--dry-run" in args)
     elif cmd == "forget" and len(args) == 1:
         forget(int(args[0]))
-    elif cmd == "codex-sweep":
+    elif cmd == "sweep":
         codex_sweep()
+        drop_quit()
     elif cmd == "orphans":
         orphans()
     elif cmd == "reap" and len(args) == 1:
