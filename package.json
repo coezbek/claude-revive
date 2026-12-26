@@ -2,7 +2,7 @@
   "name": "claude-revive",
   "displayName": "Claude Revive",
   "description": "Reopen Claude Code and Codex sessions after a reboot, a VS Code update or a closed window. Unofficial.",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "publisher": "OezbekVenturesGmbH",
   "license": "MIT",
   "author": {

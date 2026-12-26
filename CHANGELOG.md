@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.3
 
 - Codex tabs you closed no longer come back. When the PC sleeps, WSL corrects
   its clock on waking, and the start times by which Claude Revive recognized
