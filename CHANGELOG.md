@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Codex tabs you closed no longer come back. When the PC sleeps, WSL corrects
+  its clock on waking, and the start times by which Claude Revive recognized
+  tabs moved along. A Codex tab left open for days then took over the sessions
+  of newer tabs, and those came back after you had closed them. Tabs are now
+  recognized by a start time that does not move, and a tab keeps its session.
+- For the same reason, a Claude or Codex session that you quit after the PC had
+  slept could come back when its shell was closed later. It stays closed now.
+
 ## 0.3.2
 
 - Restore a few sessions at a time. With more than five killed sessions, the

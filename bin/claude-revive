@@ -112,20 +112,45 @@ def transcript_of(event):
     return find_transcript(event["session_id"]) or path
 
 
-def shell_order(pid):
-    """Sort key [start epoch, pid] of the shell that runs claude `pid`.
+def start_ticks(pid):
+    """Start of process `pid` in clock ticks since boot, or None.
 
-    The shell's start time gives the order in which its terminal was opened.
+    Together with pid and boot ID this names one process. Its start as clock
+    time does not: WSL corrects the clock after the PC slept, which moves the
+    boot time in /proc/stat and so the start of every running process.
     """
+    try:
+        return int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def proc_start(pid):
+    """Start of process `pid` in epoch seconds, or None. Moves, see `start_ticks`."""
+    ticks = start_ticks(pid)
+    if ticks is None:
+        return None
+    btime = next(int(l.split()[1]) for l in open("/proc/stat") if l.startswith("btime"))
+    return btime + ticks / os.sysconf("SC_CLK_TCK")
+
+
+def shell_key(pid):
+    """[start ticks, pid] of the shell that runs claude or codex `pid`: names its terminal."""
     try:
         ppid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
         if Path(f"/proc/{ppid}/comm").read_text().strip() not in ("bash", "zsh", "sh"):
-            return None  # orphaned claude, reparented to init
-        ticks = int(Path(f"/proc/{ppid}/stat").read_text().rsplit(")", 1)[1].split()[19])
-        btime = next(int(l.split()[1]) for l in open("/proc/stat") if l.startswith("btime"))
-        return [btime + ticks / os.sysconf("SC_CLK_TCK"), ppid]
-    except (OSError, ValueError, IndexError, StopIteration, TypeError):
+            return None  # orphaned, reparented to init
+    except (OSError, ValueError, IndexError):
         return None
+    ticks = start_ticks(ppid)
+    return ticks and [ticks, ppid]
+
+
+def shell_order(pid):
+    """Sort key [start epoch, pid] of that shell: the order in which terminals were opened."""
+    shell = shell_key(pid)
+    start = shell and proc_start(shell[1])
+    return start and [start, shell[1]]
 
 
 def live_pid(entry):
@@ -223,7 +248,7 @@ def hook():
         except (OSError, ValueError):
             known = {}
         order = known.get("order")
-        shell = pid and shell_order(pid)  # [start epoch, pid]: one terminal, even if pids repeat
+        shell = pid and shell_key(pid)
         # A tab that switches to another session (/resume, or a new claude after
         # the last one ended) replaces the one it ran: that one must not come
         # back, and this one takes over its place among the tabs.
@@ -239,7 +264,7 @@ def hook():
             "boot_id": boot_id(),
             "started": time.strftime("%Y-%m-%d %H:%M:%S"),
             "shell": shell,
-            "order": order or shell,
+            "order": order or (pid and shell_order(pid)),
         }, indent=2))
 
 
@@ -274,14 +299,13 @@ def codex_threads(ids):
     return {i: (path, (title or "").strip().split("\n")[0][:80]) for i, path, title in rows}
 
 
-def codex_thread_of(pid, args, start):
-    """The interactive thread Codex TUI `pid` shows, or None before its first prompt.
+def codex_named_thread(pid, args):
+    """The interactive thread that Codex TUI `pid` itself names, or None.
 
-    Codex keeps no file open that names the thread, so ask three sources:
     - its log lines, tagged `pid:<pid>:…` with the thread; the newest wins, so a
-      `/new` or `/resume` inside the tab is followed. Codex prunes old lines.
+      `/new` or `/resume` inside the tab is followed. Codex prunes old lines, and
+      since about 0.179 its daemon writes them, so no line of a tab names one.
     - `codex resume <id>` on its command line.
-    - the first interactive thread started in its folder after it started.
     """
     db = _codex_db("logs_2.sqlite")
     seen = []
@@ -294,27 +318,43 @@ def codex_thread_of(pid, args, start):
             pass
     seen += [a for a in args if UUID.match(a)]
     known = codex_threads(seen)
-    found = next((t for t in seen if t in known), None)
-    if found or not start:
-        return found
-    state = _codex_db("state_5.sqlite")
-    try:
-        row = state and state.execute(
-            "select id from threads where source in ('vscode', 'cli') and cwd = ? and created_at >= ?"
-            " order by created_at limit 1", (launch_folder(pid), int(start) - 5)).fetchone()
-    except Exception:
-        row = None
-    return row[0] if row else None
+    return next((t for t in seen if t in known), None)
 
 
-def proc_start(pid):
-    """Start of process `pid` in epoch seconds, or None."""
+def codex_start(pid):
+    """When Codex TUI `pid` started, in epoch seconds, or None.
+
+    Taken from the first line of the log file it holds open, which stays true
+    when the clock is corrected later. Codex before 0.180 has no such file.
+    """
     try:
-        ticks = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19])
-        btime = next(int(l.split()[1]) for l in open("/proc/stat") if l.startswith("btime"))
-        return btime + ticks / os.sysconf("SC_CLK_TCK")
-    except (OSError, ValueError, IndexError, StopIteration):
+        for fd in Path(f"/proc/{pid}/fd").iterdir():
+            log = os.readlink(fd)
+            if log.startswith(f"{CODEX}/log/tui/") and log.endswith(".log"):
+                with open(log, errors="replace") as f:
+                    return calendar.timegm(time.strptime(f.readline()[:19], "%Y-%m-%dT%H:%M:%S"))
+    except (OSError, ValueError):
+        pass
+    return proc_start(pid)
+
+
+def codex_created_thread(pid, taken):
+    """The thread Codex TUI `pid` created when it started, or None before its first prompt.
+
+    Codex creates the thread as the tab starts and saves it on the first prompt.
+    So look for one created then, in its folder, that no other tab in `taken`
+    shows. A later one belongs to another tab.
+    """
+    start, state = codex_start(pid), _codex_db("state_5.sqlite")
+    if not start or not state:
         return None
+    try:
+        rows = state.execute(
+            "select id from threads where source in ('vscode', 'cli') and cwd = ? and created_at between ? and ?"
+            " order by created_at", (launch_folder(pid), int(start) - 5, int(start) + 60)).fetchall()
+    except Exception:
+        return None
+    return next((i for i, in rows if i not in taken), None)
 
 
 def codex_tuis():
@@ -332,42 +372,68 @@ def codex_tuis():
         # The app-server daemon and `codex exec` runs are no tabs to restore.
         if len(args) > 1 and args[1] in ("app-server", "exec", "e", "mcp", "mcp-server"):
             continue
-        if has_terminal(pid) and shell_order(pid):
+        if has_terminal(pid) and shell_key(pid):
             yield pid, args
 
 
 def shell_alive(entry):
     """True if the shell that ran the session still runs: its tab is still open."""
     shell = entry.get("shell")
-    if not shell or entry.get("boot_id") != boot_id():
-        return False
-    start = proc_start(shell[1])
-    return start is not None and abs(start - shell[0]) < 2
+    return bool(shell) and entry.get("boot_id") == boot_id() and start_ticks(shell[1]) == shell[0]
+
+
+def upgrade_shells():
+    """Rewrite the shell key of running sessions registered by 0.3.2 or older.
+
+    Those hold the shell's start as clock time, a float, which stops matching
+    once the clock is corrected.
+    """
+    for e in entries():
+        old = e.get("shell")
+        if old and isinstance(old[0], float) and e.get("boot_id") == boot_id():
+            shell = shell_key(e.get("pid"))
+            if shell and shell[1] == old[1]:
+                (REGISTRY / f"{e['session_id']}.json").write_text(json.dumps({**e, "shell": shell}, indent=2))
 
 
 def codex_sweep():
     """Register the Codex sessions open in terminals.
 
     Codex has no hooks that run in the tab's process, so the registry is kept by
-    looking: each live TUI gets an entry, keyed like a Claude session.
+    looking: each live TUI gets an entry, keyed like a Claude session. Once a
+    TUI has one it keeps it, unless it names another thread itself. Guessing
+    again could give it the thread of another tab, which would then come back
+    after the user closed that tab.
     """
     REGISTRY.mkdir(parents=True, exist_ok=True)
-    live = {}
+    known = {e["session_id"]: e for e in entries() if e.get("kind") == "codex"}
+    held = {}
+    for sid, e in known.items():
+        if e.get("boot_id") == boot_id() and e.get("shell"):
+            held.setdefault((e["pid"], *e["shell"]), sid)  # the oldest is the true one
+    live, unnamed = {}, []
     for pid, args in codex_tuis():
-        sid = codex_thread_of(pid, args, proc_start(pid))
+        sid = codex_named_thread(pid, args) or held.get((pid, *(shell_key(pid) or ())))
         if sid:
             live[sid] = pid
-    known = {e["session_id"]: e for e in entries() if e.get("kind") == "codex"}
+        else:
+            unnamed.append(pid)
+    for pid in unnamed:
+        sid = codex_created_thread(pid, live)
+        if sid:
+            live[sid] = pid
     threads = codex_threads(list(live))
     for sid, pid in live.items():
         e = known.get(sid, {})
-        shell = shell_order(pid)
-        if e.get("pid") == pid and e.get("boot_id") == boot_id():
-            continue
+        shell = shell_key(pid)
+        if not shell:
+            continue  # ended just now
         # A tab that switched to another thread hands its place to the new one.
         for old in [o for o in known.values() if o["session_id"] != sid and o.get("shell") == shell
                     and o.get("boot_id") == boot_id()]:
             (REGISTRY / f"{old['session_id']}.json").unlink(missing_ok=True)
+        if e.get("pid") == pid and e.get("boot_id") == boot_id():
+            continue
         (REGISTRY / f"{sid}.json").write_text(json.dumps({
             "kind": "codex",
             "session_id": sid,
@@ -377,7 +443,7 @@ def codex_sweep():
             "boot_id": boot_id(),
             "started": e.get("started") or time.strftime("%Y-%m-%d %H:%M:%S"),
             "shell": shell,
-            "order": e.get("order") or shell,
+            "order": e.get("order") or shell_order(pid),
         }, indent=2))
 
 
@@ -682,6 +748,7 @@ if __name__ == "__main__":
     elif cmd == "forget" and len(args) == 1:
         forget(int(args[0]))
     elif cmd == "sweep":
+        upgrade_shells()
         codex_sweep()
         drop_quit()
     elif cmd == "orphans":

@@ -118,8 +118,9 @@ Codex runs each session in a background service, so no hook runs in the
 tab, and Codex keeps no file open that names its session. While VS Code runs,
 the extension therefore looks every 30 seconds at the `codex` processes in
 terminals. It learns each one's session from Codex's log, from
-`codex resume <id>` on its command line, or from the first session started in
-its folder after it, and registers it next to the Claude sessions.
+`codex resume <id>` on its command line, or by finding the session created in
+its folder at the moment the tab started, and registers it next to the Claude
+sessions.
 
 - **Restored:** a Codex session whose tab was closed by a restart, an update or
   a closed window.
@@ -127,6 +128,10 @@ its folder after it, and registers it next to the Claude sessions.
   yourself.
 - **Not tracked:** a Codex that has not had its first prompt yet, and one
   started less than 30 seconds before VS Code went down.
+- **Not followed:** a switch to another session inside the tab, with `/new` or
+  `/resume`. Codex 0.179 and later no longer log it, so the tab comes back with
+  the session it started with. One picked from the list of a plain
+  `codex resume` is not tracked for the same reason.
 
 ## How it works
 
