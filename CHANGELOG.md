@@ -6,6 +6,8 @@
   startup prompt also offers **Restore oldest 5**. The new command **Restore next
   5 killed sessions** reopens the five oldest tabs still missing, and
   `claude-revive <n>` in a VS Code terminal does the same for any number.
+- Ending sessions that lost their terminal on startup no longer reopens all
+  other killed sessions unasked when there are more than five.
 
 ## 0.3.1
 

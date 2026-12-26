@@ -168,9 +168,11 @@ const restoreOrReport = limit =>
 async function offer() {
   let pending;
   try {
-    // The user already chose to restore the orphans, so skip the second prompt.
-    if (await handleOrphans()) return await restore();
+    const ended = await handleOrphans();
     pending = await claim('--dry-run');
+    // The user already chose to restore the orphans, so skip the second prompt,
+    // unless that would open many other sessions along with them.
+    if (ended && pending.length <= BATCH) return await restore();
   } catch (e) {
     return; // claude-revive missing or broken: stay silent on startup
   }
