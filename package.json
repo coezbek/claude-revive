@@ -47,6 +47,11 @@
         "category": "Claude Revive"
       },
       {
+        "command": "claudeRevive.restoreBatch",
+        "title": "Restore next 5 killed sessions",
+        "category": "Claude Revive"
+      },
+      {
         "command": "claudeRevive.setupHooks",
         "title": "Set up Claude hooks",
         "category": "Claude Revive"

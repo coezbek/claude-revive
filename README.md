@@ -16,6 +16,9 @@ Install it from the [VS Code Marketplace](https://marketplace.visualstudio.com/i
 
 - **Restore on startup.** When VS Code starts and sessions were killed, it
   offers to reopen them.
+- **A few at a time.** With more than five killed sessions, it also offers to
+  reopen only the five oldest tabs, and then the next five whenever you want.
+  See [Restoring in batches](#restoring-in-batches).
 - **Original order.** Tabs reopen in the order their terminals were first
   opened.
 - **Live tab titles.** Each tab is a normal bash terminal, so Claude's own
@@ -58,8 +61,26 @@ From now on, VS Code offers to restore sessions after a restart.
 | Command | What it does |
 |---|---|
 | **Claude Revive: Restore killed sessions** | Reopens every killed session in this window. Asks first about sessions that run without a terminal. |
+| **Claude Revive: Restore next 5 killed sessions** | Reopens the five oldest killed tabs that are not open yet. |
 | **Claude Revive: Set up Claude hooks** | Adds the two hooks if they are missing. |
 | **Claude Revive: New Claude terminal** | Opens a terminal and starts `claude` in it. Also a ✳ Claude button next to **+** in the terminal panel. |
+
+## Restoring in batches
+
+Fifty sessions at once can be too much for a PC. Pick **Restore oldest 5** on
+startup, or run **Claude Revive: Restore next 5 killed sessions** at any time.
+Each run reopens the five oldest tabs that are still missing, and the message
+afterwards has a button for the next five. Sessions you have not reopened stay
+registered, also through further restarts.
+
+For another number, run the helper in a VS Code terminal:
+
+```sh
+~/.local/share/claude-revive/claude-revive 10
+```
+
+A batch does not ask about sessions that run without a terminal; VS Code asks
+about those on startup, and so does **Restore killed sessions**.
 
 ## When is a session restorable?
 
@@ -133,6 +154,7 @@ restarts.
 You can run the helper yourself:
 
 ```sh
+~/.local/share/claude-revive/claude-revive 5         # reopen the 5 oldest killed sessions in this window
 ~/.local/share/claude-revive/claude-revive list      # all sessions: alive, DEAD or ORPHN
 ~/.local/share/claude-revive/claude-revive add <id> <folder>   # track a session by hand
 ```

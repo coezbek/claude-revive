@@ -104,8 +104,8 @@ async function offerHooks(context) {
   if (choice === "Don't ask again") await context.globalState.update('hooksDeclined', true);
 }
 
-async function claim(dryRun) {
-  return JSON.parse(await run(dryRun ? ['claim', '--dry-run'] : ['claim']));
+async function claim(...args) {
+  return JSON.parse(await run(['claim', ...args]));
 }
 
 // Asks whether to end orphaned sessions. Returns true if it ended any.
@@ -133,10 +133,15 @@ async function handleOrphans() {
   return true;
 }
 
-async function restore() {
-  await handleOrphans();
-  // Claiming unregisters the sessions, so a second window will not reopen them.
-  const sessions = await claim(false);
+// How many sessions one step of a restore in batches opens.
+const BATCH = 5;
+
+// Restores all killed sessions, or the `limit` oldest ones and then offers the
+// next batch. A batch does not ask about orphans, or each one would ask again.
+async function restore(limit) {
+  if (!limit) await handleOrphans();
+  // Claiming hides the sessions, so a second window will not reopen them.
+  const sessions = await claim(...(limit ? [String(limit)] : []));
   for (const s of sessions) {
     const codex = s.kind === 'codex';
     // No `name`: a fixed name blocks the titles Claude sets (✳ working, moon done).
@@ -147,19 +152,25 @@ async function restore() {
     term.sendText(codex ? `codex resume ${s.id}`
       : `claude --resume ${s.id}${s.prompt ? ' ' + quote(s.prompt) : ''}`);
   }
-  if (sessions.length) {
-    vscode.window.showInformationMessage(`Restored ${sessions.length} session(s).`);
-  } else {
+  if (!sessions.length) {
     vscode.window.showInformationMessage('No killed sessions to restore.');
+    return;
   }
+  // A full batch means there may be more.
+  const more = sessions.length === limit ? [`Restore next ${limit}`] : [];
+  const choice = await vscode.window.showInformationMessage(`Restored ${sessions.length} session(s).`, ...more);
+  if (choice) await restore(limit);
 }
+
+const restoreOrReport = limit =>
+  restore(limit).catch(e => vscode.window.showErrorMessage(`claude-revive failed: ${e.message}`));
 
 async function offer() {
   let pending;
   try {
     // The user already chose to restore the orphans, so skip the second prompt.
     if (await handleOrphans()) return await restore();
-    pending = await claim(true);
+    pending = await claim('--dry-run');
   } catch (e) {
     return; // claude-revive missing or broken: stay silent on startup
   }
@@ -167,9 +178,10 @@ async function offer() {
   const n = pending.length;
   const choice = await vscode.window.showInformationMessage(
     `${n} session${n > 1 ? 's were' : ' was'} killed by a restart. Restore ${n > 1 ? 'them' : 'it'} as terminals?`,
-    'Restore', 'Not now'
+    ...(n > BATCH ? ['Restore all', `Restore oldest ${BATCH}`] : ['Restore']), 'Not now'
   );
-  if (choice === 'Restore') await restore();
+  if (choice === 'Restore' || choice === 'Restore all') await restoreOrReport();
+  if (choice === `Restore oldest ${BATCH}`) await restoreOrReport(BATCH);
 }
 
 const quote = s => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -184,8 +196,8 @@ function newTerminal(cwd, prompt, focus = true, fork = null) {
   else term.sendText(prompt ? `claude ${quote(prompt)}` : 'claude');
 }
 
-// `claude-revive open` and `fork` drop {cwd, prompt | fork + name, pids} files here, pids being its
-// process ancestors. The window owning one of those shells takes the file; the
+// `claude-revive open`, `fork` and `5` drop {cwd, prompt | fork + name | restore, pids} files here,
+// pids being its process ancestors. The window owning one of those shells takes the file; the
 // rename is atomic, so only one window can win.
 const INBOX = path.join(DATA, 'claude-revive', 'inbox');
 
@@ -206,6 +218,10 @@ async function takeInbox() {
       continue;
     }
     fs.rmSync(file + '.taken', { force: true });
+    if (req.restore) {
+      restoreOrReport(req.restore);
+      continue;
+    }
     const fork = /^[0-9a-f-]{36}$/.test(req.fork || '') // typed into a shell
       ? { id: req.fork, name: String(req.name || 'fork') } : null;
     newTerminal(req.cwd && fs.existsSync(req.cwd) ? req.cwd : undefined, req.prompt, false, fork);
@@ -256,7 +272,7 @@ function activate(context) {
   if (process.platform !== 'linux') {
     const explain = () => vscode.window.showWarningMessage(
       'Claude Revive works on Linux and WSL only. On Windows, open the folder in WSL.');
-    for (const id of ['claudeRevive.restore', 'claudeRevive.setupHooks']) {
+    for (const id of ['claudeRevive.restore', 'claudeRevive.restoreBatch', 'claudeRevive.setupHooks']) {
       context.subscriptions.push(vscode.commands.registerCommand(id, explain));
     }
     return;
@@ -265,8 +281,8 @@ function activate(context) {
   watchInbox(context);
   watchClosedTerminals(context);
   context.subscriptions.push(
-    vscode.commands.registerCommand('claudeRevive.restore', () =>
-      restore().catch(e => vscode.window.showErrorMessage(`claude-revive failed: ${e.message}`))),
+    vscode.commands.registerCommand('claudeRevive.restore', () => restoreOrReport()),
+    vscode.commands.registerCommand('claudeRevive.restoreBatch', () => restoreOrReport(BATCH)),
     vscode.commands.registerCommand('claudeRevive.setupHooks', () =>
       setupHooks().catch(e => vscode.window.showErrorMessage(`claude-revive failed: ${e.message}`)))
   );

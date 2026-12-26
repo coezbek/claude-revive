@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Restore a few sessions at a time. With more than five killed sessions, the
+  startup prompt also offers **Restore oldest 5**. The new command **Restore next
+  5 killed sessions** reopens the five oldest tabs still missing, and
+  `claude-revive <n>` in a VS Code terminal does the same for any number.
+
 ## 0.3.1
 
 - Sessions you quit no longer come back after a restart. Two cases slipped

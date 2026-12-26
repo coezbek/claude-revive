@@ -18,9 +18,11 @@ Traps:
   `forget`). A tab killed by a VS Code restart or update comes back.
 
 Usage:
+  claude-revive 5               # reopen the 5 oldest killed sessions in this VS Code window
   claude-revive hook            # called by SessionStart/SessionEnd hooks (JSON on stdin)
   claude-revive list            # show registered sessions and whether they are alive
   claude-revive claim           # print killed sessions as JSON, hide them for 2 min (used by the extension)
+  claude-revive claim 5         # the same for the 5 oldest only
   claude-revive claim --dry-run # print killed sessions only
   claude-revive sweep           # register open Codex sessions, drop quit sessions (the extension runs it)
   claude-revive orphans         # print sessions still running without a terminal, as JSON
@@ -30,8 +32,8 @@ Usage:
   claude-revive open [--cwd DIR] [PROMPT]  # new Claude terminal in this VS Code window
   claude-revive fork [ID]       # new terminal with a fork of session ID (default: this one)
 
-`open` and `fork` only work in a VS Code terminal: they add the new tab to the
-window that owns the terminal, without showing it or taking focus.
+`5`, `open` and `fork` only work in a VS Code terminal: they add the new tabs to
+the window that owns the terminal, without showing them or taking focus.
 A fork starts with the whole conversation but gets its own session ID and the
 name "<original title> - <hh:mm> fork". Without an ID, `fork` takes the Claude
 session it runs in, e.g. `!claude-revive fork`.
@@ -522,8 +524,11 @@ def revive_prompt(path):
     return "Continue after interruption" if interrupted else None
 
 
-def claim(dry_run=False):
+def claim(dry_run=False, limit=None):
     """Print killed sessions as JSON and mark them claimed.
+
+    With a `limit`, take only that many, the oldest tabs first. The rest stay
+    restorable, so the next call continues where this one stopped.
 
     A claim only hides the session for CLAIM_TTL, so a second window does not
     reopen it. If the resume never starts, it becomes restorable again. Once it
@@ -538,6 +543,8 @@ def claim(dry_run=False):
         fcntl.flock(lock, fcntl.LOCK_EX)
     dead = []
     for e in entries():
+        if len(dead) == limit:
+            break
         if is_alive(e):
             continue
         path = e.get("transcript_path")
@@ -619,9 +626,9 @@ def ancestors():
 
 
 def request_terminal(req):
-    """Ask the VS Code window of this terminal to add a Claude terminal, without focus.
+    """Ask the VS Code window of this terminal to add Claude terminals, without focus.
 
-    Waits until a window takes the request, so success means a tab opened.
+    Waits until a window takes the request, so success means it is opening them.
     """
     if not INBOX.is_dir():
         sys.exit(f"{INBOX} missing: install the Claude Revive extension and reload VS Code")
@@ -669,7 +676,9 @@ if __name__ == "__main__":
     elif cmd == "list":
         list_()
     elif cmd == "claim":
-        claim(dry_run="--dry-run" in args)
+        claim(dry_run="--dry-run" in args, limit=next((int(a) for a in args if a.isdigit()), None))
+    elif cmd.isdigit() and int(cmd) and not args:
+        request_terminal({"restore": int(cmd)})
     elif cmd == "forget" and len(args) == 1:
         forget(int(args[0]))
     elif cmd == "sweep":
