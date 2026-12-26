@@ -61,12 +61,23 @@
         "title": "New Claude terminal",
         "category": "Claude Revive",
         "icon": "$(claude)"
+      },
+      {
+        "command": "claudeRevive.newCodexTerminal",
+        "title": "New Codex terminal",
+        "category": "Claude Revive",
+        "icon": "$(openai)"
       }
     ],
     "menus": {
       "view/title": [
         {
           "command": "claudeRevive.newTerminal",
+          "when": "view == terminal",
+          "group": "navigation"
+        },
+        {
+          "command": "claudeRevive.newCodexTerminal",
           "when": "view == terminal",
           "group": "navigation"
         }

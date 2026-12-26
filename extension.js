@@ -16,8 +16,15 @@ const path = require('path');
 const DATA = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
 const CLI = path.join(DATA, 'claude-revive', 'claude-revive');
 
-// Claude's ✳ logo. VS Code ships it as a codicon; older versions show no icon.
+// The ✳ Claude and the OpenAI logo. VS Code ships them as codicons; older versions show no icon.
 const CLAUDE_ICON = new vscode.ThemeIcon('claude');
+const CODEX_ICON = new vscode.ThemeIcon('openai');
+
+// Adds a tab with a plain login bash: a default profile that starts claude would
+// eat the command typed into it. It gets no `name`, as a fixed one blocks the
+// titles Claude sets (✳ working, moon done).
+const openBash = (cwd, iconPath) =>
+  vscode.window.createTerminal({ cwd, shellPath: 'bash', shellArgs: ['-l'], iconPath });
 
 function installCli(context) {
   const src = fs.readFileSync(context.asAbsolutePath(path.join('bin', 'claude-revive')));
@@ -144,10 +151,7 @@ async function restore(limit) {
   const sessions = await claim(...(limit ? [String(limit)] : []));
   for (const s of sessions) {
     const codex = s.kind === 'codex';
-    // No `name`: a fixed name blocks the titles Claude sets (✳ working, moon done).
-    // Plain login bash: a default profile that starts claude would eat the typed command.
-    const term = vscode.window.createTerminal({
-      cwd: s.cwd, shellPath: 'bash', shellArgs: ['-l'], iconPath: codex ? undefined : CLAUDE_ICON });
+    const term = openBash(s.cwd, codex ? CODEX_ICON : CLAUDE_ICON);
     // The helper gives a prompt when the session was mid-turn or ran a loop or cron job.
     term.sendText(codex ? `codex resume ${s.id}`
       : `claude --resume ${s.id}${s.prompt ? ' ' + quote(s.prompt) : ''}`);
@@ -192,10 +196,16 @@ const quote = s => `'${s.replace(/'/g, `'\\''`)}'`;
 // A prompt becomes the first message; a fork resumes a named copy of a session.
 // Without focus the tab is added but not shown.
 function newTerminal(cwd, prompt, focus = true, fork = null) {
-  const term = vscode.window.createTerminal({ cwd, shellPath: 'bash', shellArgs: ['-l'], iconPath: CLAUDE_ICON });
+  const term = openBash(cwd, CLAUDE_ICON);
   if (focus) term.show();
   if (fork) term.sendText(`claude --resume ${fork.id} --fork-session --name ${quote(fork.name)}`);
   else term.sendText(prompt ? `claude ${quote(prompt)}` : 'claude');
+}
+
+function newCodexTerminal() {
+  const term = openBash(undefined, CODEX_ICON);
+  term.show();
+  term.sendText('codex');
 }
 
 // `claude-revive open`, `fork` and `5` drop {cwd, prompt | fork + name | restore, pids} files here,
@@ -269,7 +279,8 @@ function watchSessions(context) {
 
 function activate(context) {
   context.subscriptions.push(
-    vscode.commands.registerCommand('claudeRevive.newTerminal', () => newTerminal()));
+    vscode.commands.registerCommand('claudeRevive.newTerminal', () => newTerminal()),
+    vscode.commands.registerCommand('claudeRevive.newCodexTerminal', newCodexTerminal));
   // The helper reads /proc. On macOS or native Windows it cannot work.
   if (process.platform !== 'linux') {
     const explain = () => vscode.window.showWarningMessage(

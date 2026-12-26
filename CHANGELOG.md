@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- New command **New Codex terminal**, also an OpenAI button beside the Claude
+  button in the terminal panel. Opens a terminal and starts `codex` in it.
+- Restored and new Codex terminals show the OpenAI icon on their tab.
+
 ## 0.3.3
 
 - Codex tabs you closed no longer come back. When the PC sleeps, WSL corrects

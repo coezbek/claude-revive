@@ -64,6 +64,7 @@ From now on, VS Code offers to restore sessions after a restart.
 | **Claude Revive: Restore next 5 killed sessions** | Reopens the five oldest killed tabs that are not open yet. |
 | **Claude Revive: Set up Claude hooks** | Adds the two hooks if they are missing. |
 | **Claude Revive: New Claude terminal** | Opens a terminal and starts `claude` in it. Also a ✳ Claude button next to **+** in the terminal panel. |
+| **Claude Revive: New Codex terminal** | The same for `codex`, with an OpenAI button beside the Claude one. |
 
 ## Restoring in batches
 
