@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2
 
 - Restore a few sessions at a time. With more than five killed sessions, the
   startup prompt also offers **Restore oldest 5**. The new command **Restore next
