@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.4
 
 - New command **New Codex terminal**, also an OpenAI button beside the Claude
   button in the terminal panel. Opens a terminal and starts `codex` in it.
